@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as argon2 from 'argon2';
+
 import { UserRole } from './types/user-role.enum.js';
 import { UsersService } from './users.service.js';
 
@@ -23,7 +24,9 @@ export class AdminSeedService implements OnModuleInit {
     const password = this.configService.get<string>('ADMIN_PASSWORD');
 
     if (!email && !password) {
-      this.logger.warn('Initial admin seeding skipped: credentials are not configured');
+      this.logger.warn(
+        'Initial admin seeding skipped: credentials are not configured',
+      );
       return;
     }
 
@@ -33,14 +36,16 @@ export class AdminSeedService implements OnModuleInit {
       );
     }
 
-    if (this.usersService.findByEmail(email)) {
+    const existingAdmin = await this.usersService.findByEmail(email);
+
+    if (existingAdmin) {
       this.logger.log('Initial admin account already exists');
       return;
     }
 
     const hashedPassword = await argon2.hash(password);
 
-    this.usersService.create(
+    await this.usersService.create(
       'Campus Events Admin',
       email,
       hashedPassword,

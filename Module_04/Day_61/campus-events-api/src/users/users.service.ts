@@ -1,71 +1,80 @@
-
 import {
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import type { User } from './types/user.interface.js';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+
+import { User } from './entities/user.entity.js';
 import { UserRole } from './types/user-role.enum.js';
 
 @Injectable()
 export class UsersService {
-  private readonly users: User[] = [];
+  constructor(
+    @InjectRepository(User)
+    private readonly usersRepository: Repository<User>,
+  ) {}
 
-  findByEmail(email: string): User | undefined {
-    return this.users.find(
-      (user) => user.email === email.toLowerCase(),
-    );
+  async findByEmail(email: string): Promise<User | null> {
+    return this.usersRepository.findOne({
+      where: { email: email.toLowerCase() },
+    });
   }
 
-  findById(id: string): User | undefined {
-    return this.users.find((user) => user.id === id);
+  async findById(id: string): Promise<User | null> {
+    return this.usersRepository.findOne({
+      where: { id },
+    });
   }
 
-  create(
+  async create(
     name: string,
     email: string,
     hashedPassword: string,
     role: UserRole = UserRole.STUDENT,
     mustChangePassword = false,
-  ): User {
+  ): Promise<User> {
     const normalizedEmail = email.toLowerCase();
 
-    if (this.findByEmail(normalizedEmail)) {
+    const existingUser = await this.findByEmail(normalizedEmail);
+
+    if (existingUser) {
       throw new ConflictException('Email is already registered');
     }
 
-    const user: User = {
-      id: randomUUID(),
+    const user = this.usersRepository.create({
       name,
       email: normalizedEmail,
       password: hashedPassword,
       role,
       mustChangePassword,
-      createdAt: new Date(),
-    };
+    });
 
-    this.users.push(user);
-    return user;
+    return this.usersRepository.save(user);
   }
 
-  findAll(): User[] {
-    return [...this.users];
+  async findAll(): Promise<User[]> {
+    return this.usersRepository.find();
   }
 
-  updateRole(id: string, role: UserRole): User {
-    const user = this.findById(id);
+  async updateRole(id: string, role: UserRole): Promise<User> {
+    const user = await this.findById(id);
 
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
     user.role = role;
-    return user;
+
+    return this.usersRepository.save(user);
   }
 
-  updatePassword(id: string, hashedPassword: string): User {
-    const user = this.findById(id);
+  async updatePassword(
+    id: string,
+    hashedPassword: string,
+  ): Promise<User> {
+    const user = await this.findById(id);
 
     if (!user) {
       throw new NotFoundException('User not found');
@@ -74,38 +83,41 @@ export class UsersService {
     user.password = hashedPassword;
     user.mustChangePassword = false;
 
-    return user;
+    return this.usersRepository.save(user);
   }
 
-  remove(id: string): void {
-    const index = this.users.findIndex((user) => user.id === id);
+  async remove(id: string): Promise<void> {
+    const result = await this.usersRepository.delete(id);
 
-    if (index === -1) {
+    if (result.affected === 0) {
       throw new NotFoundException('User not found');
     }
-
-    this.users.splice(index, 1);
   }
 
-    updateRefreshHash(id: string, refreshHash: string | null): User {
-    const user = this.findById(id);
+async updateRefreshHash(
+  id: string,
+  refreshHash: string | null,
+): Promise<User> {
+  const user = await this.usersRepository
+    .createQueryBuilder('user')
+    .addSelect('user.refreshHash')
+    .where('user.id = :id', { id })
+    .getOne();
 
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-
-    if (refreshHash === null) {
-      delete user.refreshHash;
-    } else {
-      user.refreshHash = refreshHash;
-    }
-
-    return user;
+  if (!user) {
+    throw new NotFoundException('User not found');
   }
 
-  findByRefreshHash(id: string): User | undefined {
-    const user = this.findById(id);
+  user.refreshHash = refreshHash;
 
-    return user?.refreshHash ? user : undefined;
-  }
+  return this.usersRepository.save(user);
+}
+
+async findByRefreshHash(id: string): Promise<User | null> {
+  return this.usersRepository
+    .createQueryBuilder('user')
+    .addSelect('user.refreshHash')
+    .where('user.id = :id', { id })
+    .getOne();
+}
 }

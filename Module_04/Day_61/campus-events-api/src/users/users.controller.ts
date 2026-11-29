@@ -1,4 +1,3 @@
-
 import {
   Body,
   Controller,
@@ -8,6 +7,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import * as argon2 from 'argon2';
+
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { CreateOrganizerDto } from './dto/create-organizer.dto.js';
@@ -25,7 +25,7 @@ export class UsersController {
   async createOrganizer(@Body() dto: CreateOrganizerDto) {
     const hashedPassword = await argon2.hash(dto.password);
 
-    const user = this.usersService.create(
+    const user = await this.usersService.create(
       dto.name,
       dto.email,
       hashedPassword,
@@ -34,7 +34,8 @@ export class UsersController {
     );
 
     return {
-      message: 'Organizer account created. Password change required at first login.',
+      message:
+        'Organizer account created. Password change required at first login.',
       user: {
         id: user.id,
         name: user.name,
@@ -46,11 +47,11 @@ export class UsersController {
   }
 
   @Patch(':id/role')
-  updateRole(
+  async updateRole(
     @Param('id') id: string,
     @Body() dto: UpdateRoleDto,
   ) {
-    const user = this.usersService.updateRole(id, dto.role);
+    const user = await this.usersService.updateRole(id, dto.role);
 
     return {
       id: user.id,
