@@ -260,6 +260,46 @@ findAll(
     return session;
   }
 
+    // Create a session for an existing event.
+  createSession(data: Omit<Session, 'id'>): Session {
+    this.findOne(data.eventId);
+
+    const newSession: Session = {
+      id: `ses-${Date.now()}`,
+      ...data,
+    };
+
+    sessions.push(newSession);
+
+    return newSession;
+  }
+
+  // Update an existing session.
+  updateSession(
+    eventId: string,
+    sessionId: string,
+    data: Partial<Omit<Session, 'id' | 'eventId'>>,
+  ): Session {
+    const session = this.findOneSession(eventId, sessionId);
+
+    Object.assign(session, data);
+
+    return session;
+  }
+
+  // Delete a session from an event.
+  removeSession(eventId: string, sessionId: string): Session {
+    const session = this.findOneSession(eventId, sessionId);
+
+    const index = sessions.findIndex(
+      (item) => item.id === sessionId && item.eventId === eventId,
+    );
+
+    sessions.splice(index, 1);
+
+    return session;
+  }
+
   // Create a new event
   create(
     data: Omit<Event, 'id' | 'createdBy'>,

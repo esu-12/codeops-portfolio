@@ -174,4 +174,95 @@ describe('EventsService', () => {
       ).toThrow(NotFoundException);
     });
   });
+
+    describe('session management', () => {
+    let eventId: string;
+    let sessionId: string;
+
+    beforeEach(() => {
+      const event = service.create(
+        {
+          title: 'Session Test Event',
+          description: 'Testing session management.',
+          location: 'Main Campus',
+          eventDate: '2026-12-25T09:00:00.000Z',
+          category: 'technology',
+          isPublished: true,
+        },
+        'organizer-session-test',
+      );
+
+      eventId = event.id;
+
+      const session = service.createSession({
+        eventId,
+        title: 'Opening Session',
+        startsAt: '2026-12-25T09:00:00.000Z',
+        endsAt: '2026-12-25T10:00:00.000Z',
+        room: 'Room 101',
+      });
+
+      sessionId = session.id;
+    });
+
+    it('should create a session for an existing event', () => {
+      const result = service.createSession({
+        eventId,
+        title: 'Workshop',
+        startsAt: '2026-12-25T10:00:00.000Z',
+        endsAt: '2026-12-25T11:00:00.000Z',
+        room: 'Room 102',
+      });
+
+      expect(result.id).toBeDefined();
+      expect(result.eventId).toBe(eventId);
+      expect(result.title).toBe('Workshop');
+    });
+
+    it('should reject creating a session for a nonexistent event', () => {
+      expect(() =>
+        service.createSession({
+          eventId: 'missing-event',
+          title: 'Invalid Session',
+          startsAt: '2026-12-25T09:00:00.000Z',
+          endsAt: '2026-12-25T10:00:00.000Z',
+          room: 'Room 101',
+        }),
+      ).toThrow(NotFoundException);
+    });
+
+    it('should update an existing session', () => {
+      const result = service.updateSession(eventId, sessionId, {
+        title: 'Updated Opening Session',
+        room: 'Room 201',
+      });
+
+      expect(result.title).toBe('Updated Opening Session');
+      expect(result.room).toBe('Room 201');
+      expect(result.eventId).toBe(eventId);
+    });
+
+    it('should reject updating a nonexistent session', () => {
+      expect(() =>
+        service.updateSession(eventId, 'missing-session', {
+          title: 'Updated Session',
+        }),
+      ).toThrow(NotFoundException);
+    });
+
+    it('should delete an existing session', () => {
+      const result = service.removeSession(eventId, sessionId);
+
+      expect(result.id).toBe(sessionId);
+      expect(() =>
+        service.findOneSession(eventId, sessionId),
+      ).toThrow(NotFoundException);
+    });
+
+    it('should reject deleting a nonexistent session', () => {
+      expect(() =>
+        service.removeSession(eventId, 'missing-session'),
+      ).toThrow(NotFoundException);
+    });
+  });
 });

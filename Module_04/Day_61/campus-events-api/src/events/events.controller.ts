@@ -34,6 +34,8 @@ import type { FindEventsQuery } from './events.service.js';
 import { EventOwnershipPolicy } from '../policies/event-ownership.policy.js';
 import { UpdateEventDto } from './dto/update-event.dto.js';
 import { PublishEventDto } from './dto/publish-event.dto.js';
+import { CreateSessionDto } from './dto/create-session.dto.js';
+import { UpdateSessionDto } from './dto/update-session.dto.js';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -110,6 +112,61 @@ export class EventsController {
       id,
       request.user ?? null,
     );
+  }
+
+    // Admins and event owners can create sessions.
+  @UseGuards(RolesGuard, PermissionsGuard)
+  @Roles(UserRole.ORGANIZER, UserRole.ADMIN)
+  @RequirePermissions(Permission.EVENT_CREATE)
+  @Post(':id/sessions')
+  createSession(
+    @Param('id') id: string,
+    @Body() body: CreateSessionDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const event = this.eventsService.findOne(id);
+
+    this.eventOwnershipPolicy.assertCanManage(request.user, event);
+
+    return this.eventsService.createSession({
+      eventId: id,
+      ...body,
+    });
+  }
+
+  // Admins and event owners can update their sessions.
+  @UseGuards(RolesGuard, PermissionsGuard)
+  @Roles(UserRole.ORGANIZER, UserRole.ADMIN)
+  @RequirePermissions(Permission.EVENT_UPDATE)
+  @Patch(':id/sessions/:sessionId')
+  updateSession(
+    @Param('id') id: string,
+    @Param('sessionId') sessionId: string,
+    @Body() body: UpdateSessionDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const event = this.eventsService.findOne(id);
+
+    this.eventOwnershipPolicy.assertCanManage(request.user, event);
+
+    return this.eventsService.updateSession(id, sessionId, body);
+  }
+
+  // Admins and event owners can delete their sessions.
+  @UseGuards(RolesGuard, PermissionsGuard)
+  @Roles(UserRole.ORGANIZER, UserRole.ADMIN)
+  @RequirePermissions(Permission.EVENT_DELETE)
+  @Delete(':id/sessions/:sessionId')
+  removeSession(
+    @Param('id') id: string,
+    @Param('sessionId') sessionId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const event = this.eventsService.findOne(id);
+
+    this.eventOwnershipPolicy.assertCanManage(request.user, event);
+
+    return this.eventsService.removeSession(id, sessionId);
   }
 
   @Public()
