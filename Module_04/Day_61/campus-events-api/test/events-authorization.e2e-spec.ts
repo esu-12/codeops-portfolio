@@ -296,7 +296,7 @@ describe('Event and Session Authorization API (e2e)', () => {
         endsAt: '2027-01-10T12:00:00.000Z',
         room: 'Room B',
       })
-      .expect(403);
+      .expect(404);
   });
 
   it('4. prevents another organizer from updating someone else session', async () => {
@@ -306,14 +306,14 @@ describe('Event and Session Authorization API (e2e)', () => {
       .send({
         room: 'Unauthorized Room',
       })
-      .expect(403);
+      .expect(404);
   });
 
   it('5. prevents another organizer from deleting someone else session', async () => {
     await request(app.getHttpServer())
       .delete(`/api/events/${eventAId}/sessions/${sessionAId}`)
       .set('Authorization', `Bearer ${organizerBToken}`)
-      .expect(403);
+      .expect(404);
   });
 
   it('6. allows the administrator to update another organizer session', async () => {

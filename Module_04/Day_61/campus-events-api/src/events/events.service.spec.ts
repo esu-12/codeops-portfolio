@@ -1,15 +1,16 @@
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { EventsService } from './events.service';
 import { UserRole } from '../users/types/user-role.enum.js';
+import { EventOwnershipPolicy } from '../policies/event-ownership.policy.js';
 
 describe('EventsService', () => {
   let service: EventsService;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [EventsService],
+      providers: [EventsService, EventOwnershipPolicy],
     }).compile();
 
     service = module.get<EventsService>(EventsService);
@@ -265,4 +266,60 @@ describe('EventsService', () => {
       ).toThrow(NotFoundException);
     });
   });
+
+  describe('service-level ownership authorization', () => {
+    let ownedEventId: string;
+
+    beforeEach(() => {
+      const event = service.create(
+        {
+          title: 'Ownership Authorization Test',
+          description: 'Testing service-level ownership checks.',
+          location: 'Main Campus',
+          eventDate: '2026-12-25T09:00:00.000Z',
+          category: 'technology',
+          isPublished: true,
+        },
+        'owner-organizer-id',
+      );
+
+      ownedEventId = event.id;
+    });
+
+    it('should return 404 when another organizer updates an event', () => {
+      expect(() =>
+        service.updateForUser(
+          ownedEventId,
+          { title: 'Unauthorized Update' },
+          { id: 'other-organizer-id', role: UserRole.ORGANIZER },
+        ),
+      ).toThrow(NotFoundException);
+    });
+
+    it('should return 403 when a student attempts to update an event', () => {
+      expect(() =>
+        service.updateForUser(
+          ownedEventId,
+          { title: 'Student Update' },
+          { id: 'student-id', role: UserRole.STUDENT },
+        ),
+      ).toThrow(ForbiddenException);
+    });
+
+    it('should return 404 when another organizer creates a session for the event', () => {
+      expect(() =>
+        service.createSessionForUser(
+          {
+            eventId: ownedEventId,
+            title: 'Unauthorized Session',
+            startsAt: '2026-12-25T09:00:00.000Z',
+            endsAt: '2026-12-25T10:00:00.000Z',
+            room: 'Room 101',
+          },
+          { id: 'other-organizer-id', role: UserRole.ORGANIZER },
+        ),
+      ).toThrow(NotFoundException);
+    });
+  });
+
 });

@@ -31,7 +31,6 @@ import { CreateEventDto } from './dto/create-event.dto.js';
 import { EventsService } from './events.service.js';
 import type { FindEventsQuery } from './events.service.js';
 
-import { EventOwnershipPolicy } from '../policies/event-ownership.policy.js';
 import { UpdateEventDto } from './dto/update-event.dto.js';
 import { PublishEventDto } from './dto/publish-event.dto.js';
 import { CreateSessionDto } from './dto/create-session.dto.js';
@@ -55,7 +54,6 @@ type OptionalAuthenticatedRequest = Omit<Request, 'user'> & {
 export class EventsController {
   constructor(
     private readonly eventsService: EventsService,
-    private readonly eventOwnershipPolicy: EventOwnershipPolicy,
   ) {}
 
   // Public event listing with optional authentication.
@@ -124,14 +122,13 @@ export class EventsController {
     @Body() body: CreateSessionDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    const event = this.eventsService.findOne(id);
-
-    this.eventOwnershipPolicy.assertCanManage(request.user, event);
-
-    return this.eventsService.createSession({
-      eventId: id,
-      ...body,
-    });
+    return this.eventsService.createSessionForUser(
+      {
+        eventId: id,
+        ...body,
+      },
+      request.user,
+    );
   }
 
   // Admins and event owners can update their sessions.
@@ -145,11 +142,12 @@ export class EventsController {
     @Body() body: UpdateSessionDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    const event = this.eventsService.findOne(id);
-
-    this.eventOwnershipPolicy.assertCanManage(request.user, event);
-
-    return this.eventsService.updateSession(id, sessionId, body);
+    return this.eventsService.updateSessionForUser(
+      id,
+      sessionId,
+      body,
+      request.user,
+    );
   }
 
   // Admins and event owners can delete their sessions.
@@ -162,11 +160,11 @@ export class EventsController {
     @Param('sessionId') sessionId: string,
     @Req() request: AuthenticatedRequest,
   ) {
-    const event = this.eventsService.findOne(id);
-
-    this.eventOwnershipPolicy.assertCanManage(request.user, event);
-
-    return this.eventsService.removeSession(id, sessionId);
+    return this.eventsService.removeSessionForUser(
+      id,
+      sessionId,
+      request.user,
+    );
   }
 
   @Public()
@@ -211,11 +209,7 @@ export class EventsController {
     @Body() body: UpdateEventDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    const event = this.eventsService.findOne(id);
-
-    this.eventOwnershipPolicy.assertCanManage(request.user, event);
-
-    return this.eventsService.update(id, body);
+    return this.eventsService.updateForUser(id, body, request.user);
   }
 
   // Publishing requires its own permission and ownership check.
@@ -228,11 +222,7 @@ export class EventsController {
     @Body() body: PublishEventDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    const event = this.eventsService.findOne(id);
-
-    this.eventOwnershipPolicy.assertCanManage(request.user, event);
-
-    return this.eventsService.update(id, body);
+    return this.eventsService.updateForUser(id, body, request.user);
   }
 
   // Organizers can delete their own events; admins can delete any event.
@@ -244,10 +234,6 @@ export class EventsController {
     @Param('id') id: string,
     @Req() request: AuthenticatedRequest,
   ) {
-    const event = this.eventsService.findOne(id);
-
-    this.eventOwnershipPolicy.assertCanManage(request.user, event);
-
-    return this.eventsService.remove(id);
+    return this.eventsService.removeForUser(id, request.user);
   }
 }

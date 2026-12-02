@@ -1,5 +1,7 @@
-
-import { ForbiddenException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventOwnershipPolicy } from './event-ownership.policy.js';
 import { UserRole } from '../users/types/user-role.enum.js';
 import type { Event } from '../events/types/event.interface.js';
@@ -58,10 +60,19 @@ describe('EventOwnershipPolicy', () => {
     ).toBe(false);
   });
 
-  it('throws ForbiddenException when management is denied', () => {
+  it('throws NotFoundException for an organizer who does not own the event', () => {
     expect(() =>
       policy.assertCanManage(
         { id: 'organizer-2', role: UserRole.ORGANIZER },
+        event,
+      ),
+    ).toThrow(NotFoundException);
+  });
+
+  it('throws ForbiddenException when a student tries to manage an event', () => {
+    expect(() =>
+      policy.assertCanManage(
+        { id: 'student-1', role: UserRole.STUDENT },
         event,
       ),
     ).toThrow(ForbiddenException);

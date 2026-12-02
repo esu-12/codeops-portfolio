@@ -12,7 +12,7 @@ describe('Authentication API (e2e)', () => {
   let accessToken: string;
   let refreshToken: string;
 
-  const email = 'auth-test@example.com';
+  const email = `auth-test-${Date.now()}@example.com`;
   const password = 'TestPassword123';
   const name = 'Authentication Test User';
 

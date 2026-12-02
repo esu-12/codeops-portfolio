@@ -11,6 +11,8 @@ import { Session } from './types/session.interface.js';
 import { events } from './data/events.seed.js';
 import { sessions } from './data/sessions.seed.js';
 import { UserRole } from '../users/types/user-role.enum.js';
+import { EventOwnershipPolicy } from '../policies/event-ownership.policy.js';
+import type { PolicyUser } from '../policies/event-ownership.policy.js';
 
 export interface FindEventsQuery {
   category?: string;
@@ -30,6 +32,10 @@ interface EventViewer {
 
 @Injectable()
 export class EventsService {
+  constructor(
+    private readonly eventOwnershipPolicy: EventOwnershipPolicy,
+  ) {}
+
   // Return all events with filtering, sorting and pagination
 findAll(
   query: FindEventsQuery,
@@ -352,4 +358,58 @@ findAll(
 
     return deletedEvent;
   }
+
+  // Verify that the authenticated user can manage the parent event.
+  private assertCanManageEvent(eventId: string, user: PolicyUser): Event {
+    const event = this.findOne(eventId);
+    this.eventOwnershipPolicy.assertCanManage(user, event);
+    return event;
+  }
+
+  // Authorized event update.
+  updateForUser(
+    id: string,
+    data: Partial<Omit<Event, 'id' | 'createdBy'>>,
+    user: PolicyUser,
+  ): Event {
+    this.assertCanManageEvent(id, user);
+    return this.update(id, data);
+  }
+
+  // Authorized event deletion.
+  removeForUser(id: string, user: PolicyUser): Event {
+    this.assertCanManageEvent(id, user);
+    return this.remove(id);
+  }
+
+  // Authorized session creation.
+  createSessionForUser(
+    data: Omit<Session, 'id'>,
+    user: PolicyUser,
+  ): Session {
+    this.assertCanManageEvent(data.eventId, user);
+    return this.createSession(data);
+  }
+
+  // Authorized session update.
+  updateSessionForUser(
+    eventId: string,
+    sessionId: string,
+    data: Partial<Omit<Session, 'id' | 'eventId'>>,
+    user: PolicyUser,
+  ): Session {
+    this.assertCanManageEvent(eventId, user);
+    return this.updateSession(eventId, sessionId, data);
+  }
+
+  // Authorized session deletion.
+  removeSessionForUser(
+    eventId: string,
+    sessionId: string,
+    user: PolicyUser,
+  ): Session {
+    this.assertCanManageEvent(eventId, user);
+    return this.removeSession(eventId, sessionId);
+  }
+
 }
