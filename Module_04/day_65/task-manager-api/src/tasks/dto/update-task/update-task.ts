@@ -10,7 +10,7 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsString()
   @MinLength(3)
-  @MaxLength(100)
+  @MaxLength(120)
   title?: string;
 
   @IsOptional()

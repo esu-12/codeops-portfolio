@@ -28,7 +28,9 @@ export class MailService {
       this.configService.get<string>('SMTP_PORT') || 587,
     );
     const user = this.configService.get<string>('SMTP_USER');
-    const password = this.configService.get<string>('SMTP_PASSWORD');
+    const password =
+    this.configService.get<string>('SMTP_PASS') ||
+    this.configService.get<string>('SMTP_PASSWORD');
     const from = this.configService.get<string>('SMTP_FROM');
 
     if (!host || !user || !password || !from) {
