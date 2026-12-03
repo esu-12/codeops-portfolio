@@ -9,12 +9,14 @@ import { UsersService } from '../users/users.service';
 import { UserRole } from '../users/types/user-role.enum';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { MailService } from '../mail/mail.service';
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
+    private readonly mailService: MailService,
   ) {}
 
   async register(registerDto: RegisterDto) {
@@ -23,6 +25,11 @@ export class AuthService {
       registerDto.email,
       registerDto.password,
       UserRole.USER,
+    );
+
+    await this.mailService.sendWelcomeEmail(
+      user.email,
+      user.name,
     );
 
     return {
