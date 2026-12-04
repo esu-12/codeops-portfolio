@@ -12,6 +12,8 @@ import {
   UseInterceptors,
   Delete,
   Patch,
+  BadRequestException,
+  UploadedFile,
 } from '@nestjs/common';
 import type { Request } from 'express';
 
@@ -35,6 +37,10 @@ import { UpdateEventDto } from './dto/update-event.dto.js';
 import { PublishEventDto } from './dto/publish-event.dto.js';
 import { CreateSessionDto } from './dto/create-session.dto.js';
 import { UpdateSessionDto } from './dto/update-session.dto.js';
+
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import type { Express } from 'express';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -197,6 +203,41 @@ export class EventsController {
   @Post('import')
   importEvent(@Body() body: CreateEventDto) {
     return this.eventsService.createImported(body);
+  }
+
+  // Organizers can upload posters for their own events; admins can upload any.
+  @UseGuards(RolesGuard, PermissionsGuard)
+  @Roles(UserRole.ORGANIZER, UserRole.ADMIN)
+  @RequirePermissions(Permission.EVENT_UPDATE)
+  @Post(':id/poster')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: {
+        fileSize: 5 * 1024 * 1024,
+      },
+      fileFilter: (_request, file, callback) => {
+        const allowedTypes = ['image/jpeg', 'image/png'];
+        callback(null, allowedTypes.includes(file.mimetype));
+      },
+    }),
+  )
+  uploadPoster(
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    if (!file) {
+      throw new BadRequestException(
+        'Poster file is required. Only JPEG and PNG images are allowed.',
+      );
+    }
+
+    return this.eventsService.uploadPosterForUser(
+      id,
+      file,
+      request.user,
+    );
   }
 
   // Organizers can update their own events; admins can update any event.

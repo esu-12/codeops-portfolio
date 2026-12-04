@@ -13,6 +13,10 @@ import { sessions } from './data/sessions.seed.js';
 import { UserRole } from '../users/types/user-role.enum.js';
 import { EventOwnershipPolicy } from '../policies/event-ownership.policy.js';
 import type { PolicyUser } from '../policies/event-ownership.policy.js';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile, unlink } from 'node:fs/promises';
+import { join, extname } from 'node:path';
+import type { Express } from 'express';
 
 export interface FindEventsQuery {
   category?: string;
@@ -363,6 +367,68 @@ findAll(
   private assertCanManageEvent(eventId: string, user: PolicyUser): Event {
     const event = this.findOne(eventId);
     this.eventOwnershipPolicy.assertCanManage(user, event);
+    return event;
+  }
+
+async uploadPosterForUser(
+    id: string,
+    file: Express.Multer.File,
+    user: PolicyUser,
+  ): Promise<Event> {
+    // Check ownership before writing the file.
+    const event = this.assertCanManageEvent(id, user);
+
+    if (!file || !file.buffer) {
+      throw new BadRequestException('Poster file is required');
+    }
+
+    const isJpeg =
+      file.mimetype === 'image/jpeg' &&
+      file.buffer.length >= 3 &&
+      file.buffer[0] === 0xff &&
+      file.buffer[1] === 0xd8 &&
+      file.buffer[2] === 0xff;
+
+    const pngSignature = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47,
+      0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+
+    const isPng =
+      file.mimetype === 'image/png' &&
+      file.buffer.length >= 8 &&
+      file.buffer.subarray(0, 8).equals(pngSignature);
+
+    if (!isJpeg && !isPng) {
+      throw new BadRequestException(
+        'File must be a valid JPEG or PNG image',
+      );
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      throw new BadRequestException(
+        'Poster must be 5 MB or smaller',
+      );
+    }
+
+    const extension = file.mimetype === 'image/jpeg' ? '.jpg' : '.png';
+    const filename = `${randomUUID()}${extension}`;
+    const uploadsDirectory = join(process.cwd(), 'uploads');
+    const filePath = join(uploadsDirectory, filename);
+
+    await mkdir(uploadsDirectory, { recursive: true });
+    await writeFile(filePath, file.buffer);
+
+    const previousPoster = event.posterFile;
+    event.posterFile = filename;
+
+    // Remove the replaced poster, if one exists.
+    if (previousPoster && previousPoster !== filename) {
+      await unlink(join(uploadsDirectory, previousPoster)).catch(() => {
+        // Ignore missing or already-removed previous files.
+      });
+    }
+
     return event;
   }
 

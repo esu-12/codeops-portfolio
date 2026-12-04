@@ -10,4 +10,7 @@ export interface Event {
 
   // User ID of the event creator
   createdBy?: string;
+
+  // Server-generated filename for the event poster
+  posterFile?: string;
 }

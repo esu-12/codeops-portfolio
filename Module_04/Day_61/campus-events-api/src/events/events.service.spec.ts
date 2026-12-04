@@ -4,6 +4,9 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { EventsService } from './events.service';
 import { UserRole } from '../users/types/user-role.enum.js';
 import { EventOwnershipPolicy } from '../policies/event-ownership.policy.js';
+import { unlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Express } from 'express';
 
 describe('EventsService', () => {
   let service: EventsService;
@@ -319,6 +322,87 @@ describe('EventsService', () => {
           { id: 'other-organizer-id', role: UserRole.ORGANIZER },
         ),
       ).toThrow(NotFoundException);
+    });
+  });
+
+    describe('poster upload authorization', () => {
+    it('should allow an organizer to upload a poster to their own event', async () => {
+      const organizer = {
+        id: 'poster-owner-1',
+        role: UserRole.ORGANIZER,
+        mustChangePassword: false,
+      };
+
+      const event = service.create(
+        {
+          title: 'Poster Upload Test',
+          description: 'Test event',
+          location: 'Main Campus',
+          eventDate: '2026-12-20T09:00:00.000Z',
+          category: 'technology',
+          isPublished: true,
+        },
+        organizer.id,
+      );
+
+      const file = {
+        mimetype: 'image/png',
+        size: 8,
+        buffer: Buffer.from([
+          0x89, 0x50, 0x4e, 0x47,
+          0x0d, 0x0a, 0x1a, 0x0a,
+        ]),
+      } as Express.Multer.File;
+
+      const result = await service.uploadPosterForUser(
+        event.id,
+        file,
+        organizer,
+      );
+
+      expect(result.posterFile).toMatch(/\.png$/);
+
+      await unlink(join(process.cwd(), 'uploads', result.posterFile!));
+    });
+
+    it('should deny another organizer from uploading a poster', async () => {
+      const owner = {
+        id: 'poster-owner-2',
+        role: UserRole.ORGANIZER,
+        mustChangePassword: false,
+      };
+
+      const otherOrganizer = {
+        id: 'poster-other-2',
+        role: UserRole.ORGANIZER,
+        mustChangePassword: false,
+      };
+
+      const event = service.create(
+        {
+          title: 'Poster Ownership Test',
+          description: 'Test event',
+          location: 'Main Campus',
+          eventDate: '2026-12-20T09:00:00.000Z',
+          category: 'technology',
+          isPublished: true,
+        },
+        owner.id,
+      );
+
+
+      const file = {
+        mimetype: 'image/png',
+        size: 8,
+        buffer: Buffer.from([
+          0x89, 0x50, 0x4e, 0x47,
+          0x0d, 0x0a, 0x1a, 0x0a,
+        ]),
+      } as Express.Multer.File;
+
+      await expect(
+        service.uploadPosterForUser(event.id, file, otherOrganizer),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
