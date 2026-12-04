@@ -549,8 +549,20 @@ Day61 extends role-based authorization with granular permissions and event owner
 | PATCH  | /api/events/:id         | event:update  |
 | PATCH  | /api/events/:id/publish | event:publish |
 | DELETE | /api/events/:id         | event:delete  |
+| POST   | /api/events/:id/poster  | event:update  |
 
-All three operations enforce event ownership.
+Event management and poster upload enforce event ownership. Organizers can manage their own events, while administrators can manage all events.
+
+### Event Poster Upload
+
+- Upload endpoint: `POST /api/events/:id/poster`
+- Multipart form-data field: `file`
+- Accepted image types: JPEG and PNG
+- Maximum file size: 5 MB
+- The server generates a unique filename.
+- The event stores the filename in `posterFile`.
+- When a poster is replaced, the previous poster file is removed.
+- Students cannot upload posters.
 
 ### Authorization Testing
 
@@ -560,8 +572,8 @@ All three operations enforce event ownership.
 | Organizer updates own event                | 200 OK          | Passed |
 | Organizer publishes own event              | 200 OK          | Passed |
 | Organizer deletes own event                | 200 OK          | Passed |
-| Organizer updates another user's event     | 403 Forbidden   | Passed |
-| Organizer deletes another user's event     | 403 Forbidden   | Passed |
+| Organizer updates another user's event     | 404 Not Found   | Passed |
+| Organizer deletes another user's event     | 404 Not Found   | Passed |
 | Student attempts event creation            | 403 Forbidden   | Passed |
 | Administrator updates another user's event | 200 OK          | Passed |
 
