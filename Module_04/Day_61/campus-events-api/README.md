@@ -416,7 +416,7 @@ This configuration validates incoming request properties, transforms data into D
 
 ## Security
 
-- Passwords are hashed with bcrypt.
+- Passwords are hashed with Argon2.
 - JWTs are signed using an environment-based secret.
 - Protected routes use JWT authentication guards.
 - Role restrictions are enforced through a roles decorator and guard.
@@ -568,6 +568,9 @@ Event management and poster upload enforce event ownership. Organizers can manag
 
 | Test                                       | Expected Result | Result |
 | ------------------------------------------ | --------------- | ------ |
+| Admin updates event                        | 200 OK          | Passed |
+| Student updates event                      | 403 Forbidden   | Passed |
+| Organizer updates own session              | 200 OK          | Passed |
 | Organizer creates an event                 | 201 Created     | Passed |
 | Organizer updates own event                | 200 OK          | Passed |
 | Organizer publishes own event              | 200 OK          | Passed |
@@ -587,6 +590,8 @@ Event management and poster upload enforce event ownership. Organizers can manag
 - src/events/dto/update-event.dto.ts
 - src/events/dto/publish-event.dto.ts
 
-### Storage Limitation
+### Database Storage
 
-The application currently uses in-memory storage. Users, events, and ownership information are not persisted across server restarts. A persistent database is required for durable storage.
+The application uses PostgreSQL hosted on Neon for persistent data storage.
+
+Users, events, and event ownership information are stored in the database and persist across server restarts. The database connection is configured through the `DATABASE_URL` environment variable.
