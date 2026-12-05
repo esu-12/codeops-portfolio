@@ -2,21 +2,22 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
-  ConflictException,
 } from '@nestjs/common';
 
 import { Event } from './types/event.interface.js';
 import { Session } from './types/session.interface.js';
 
-import { events } from './data/events.seed.js';
-import { sessions } from './data/sessions.seed.js';
 import { UserRole } from '../users/types/user-role.enum.js';
 import { EventOwnershipPolicy } from '../policies/event-ownership.policy.js';
 import type { PolicyUser } from '../policies/event-ownership.policy.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, unlink } from 'node:fs/promises';
-import { join, extname } from 'node:path';
+import { join } from 'node:path';
 import type { Express } from 'express';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { EventEntity } from './entities/event.entity.js';
+import { SessionEntity } from './entities/session.entity.js';
 
 export interface FindEventsQuery {
   category?: string;
@@ -38,33 +39,38 @@ interface EventViewer {
 export class EventsService {
   constructor(
     private readonly eventOwnershipPolicy: EventOwnershipPolicy,
+
+    @InjectRepository(EventEntity)
+    private readonly eventRepository: Repository<EventEntity>,
+
+    @InjectRepository(SessionEntity)
+    private readonly sessionRepository: Repository<SessionEntity>,
   ) {}
 
-  // Return all events with filtering, sorting and pagination
-findAll(
-  query: FindEventsQuery,
-  user: EventViewer | null = null,
-) {
-  let result = events.filter((event) => {
-    // Admins can see every event.
-    if (user?.role === UserRole.ADMIN) {
-      return true;
-    }
+  // Return all events with filtering, sorting and pagination.
+  async findAll(
+    query: FindEventsQuery,
+    user: EventViewer | null = null,
+  ) {
+    let result = (await this.eventRepository.find()).filter((event) => {
+      // Admins can see every event.
+      if (user?.role === UserRole.ADMIN) {
+        return true;
+      }
 
-    // Organizers who changed their temporary password
-    // can see their own drafts and all published events.
-    if (
-      user?.role === UserRole.ORGANIZER &&
-      !user.mustChangePassword
-    ) {
-      return event.isPublished || event.createdBy === user.id;
-    }
+      // Organizers can see published events and their own drafts.
+      if (
+        user?.role === UserRole.ORGANIZER &&
+        !user.mustChangePassword
+      ) {
+        return event.isPublished || event.createdBy === user.id;
+      }
 
-    // Public visitors and students see published events only.
-    return event.isPublished;
-  });
+      // Public visitors and students see published events only.
+      return event.isPublished;
+    });
 
-    // 1. Filter by category
+    // 1. Filter by category.
     if (query.category) {
       result = result.filter(
         (event) =>
@@ -73,7 +79,7 @@ findAll(
       );
     }
 
-    // 2. Filter by location
+    // 2. Filter by location.
     if (query.location) {
       result = result.filter((event) =>
         (event.location ?? '')
@@ -82,7 +88,7 @@ findAll(
       );
     }
 
-    // 3. Filter by publication status
+    // 3. Filter by publication status.
     if (query.isPublished !== undefined) {
       if (!['true', 'false'].includes(query.isPublished)) {
         throw new BadRequestException(
@@ -97,7 +103,7 @@ findAll(
       );
     }
 
-    // 4. Validate sorting options
+    // 4. Validate sorting options.
     const sortBy = query.sortBy ?? 'eventDate';
     const order = query.order ?? 'asc';
 
@@ -113,7 +119,7 @@ findAll(
       );
     }
 
-    // 5. Sort a copy of the filtered result
+    // 5. Sort results.
     result = [...result].sort((a, b) => {
       const comparison =
         sortBy === 'title'
@@ -124,7 +130,7 @@ findAll(
       return order === 'asc' ? comparison : -comparison;
     });
 
-    // 6. Validate pagination
+    // 6. Validate pagination.
     const page = query.page === undefined ? 1 : Number(query.page);
     const limit = query.limit === undefined ? 5 : Number(query.limit);
 
@@ -139,10 +145,9 @@ findAll(
       );
     }
 
-    // 7. Paginate after filtering and sorting
+    // 7. Paginate.
     const total = result.length;
     const offset = (page - 1) * limit;
-
     const items = result.slice(offset, offset + limit);
 
     return {
@@ -155,8 +160,10 @@ findAll(
   }
 
   // Return upcoming events visible to the current user.
-  findUpcoming(user: EventViewer | null = null) {
+  async findUpcoming(user: EventViewer | null = null): Promise<Event[]> {
     const today = new Date();
+
+    const events = await this.eventRepository.find();
 
     return events.filter(
       (event) =>
@@ -165,9 +172,11 @@ findAll(
     );
   }
 
-  // Find one event by ID
-  findOne(id: string): Event {
-    const event = events.find((item) => item.id === id);
+  // Find one event by ID.
+  async findOne(id: string): Promise<EventEntity> {
+    const event = await this.eventRepository.findOne({
+      where: { id },
+    });
 
     if (!event) {
       throw new NotFoundException(`Event with ID ${id} not found`);
@@ -196,11 +205,11 @@ findAll(
   }
 
   // Find an event only if the current user can view it.
-  findVisibleOne(
+  async findVisibleOne(
     id: string,
     user: EventViewer | null = null,
-  ): Event {
-    const event = this.findOne(id);
+  ): Promise<Event> {
+    const event = await this.findOne(id);
 
     if (!this.canViewEvent(event, user)) {
       throw new NotFoundException(`Event with ID ${id} not found`);
@@ -210,56 +219,31 @@ findAll(
   }
 
   // Find sessions only for events the user can view.
-  findVisibleSessions(
+  async findVisibleSessions(
     eventId: string,
     user: EventViewer | null = null,
-  ): Session[] {
-    this.findVisibleOne(eventId, user);
+  ): Promise<Session[]> {
+    await this.findVisibleOne(eventId, user);
 
-    return sessions.filter(
-      (session) => session.eventId === eventId,
-    );
+    return this.sessionRepository.find({
+      where: { eventId },
+    });
   }
 
   // Find one session only if its event is visible.
-  findVisibleSession(
+  async findVisibleSession(
     eventId: string,
     sessionId: string,
     user: EventViewer | null = null,
-  ): Session {
-    this.findVisibleOne(eventId, user);
+  ): Promise<Session> {
+    await this.findVisibleOne(eventId, user);
 
-    const session = sessions.find(
-      (item) =>
-        item.id === sessionId && item.eventId === eventId,
-    );
-
-    if (!session) {
-      throw new NotFoundException(
-        `Session ${sessionId} not found for event ${eventId}`,
-      );
-    }
-
-    return session;
-  }
-
-  // Find all sessions belonging to an event
-  findSessions(eventId: string): Session[] {
-    this.findOne(eventId);
-
-    return sessions.filter(
-      (session) => session.eventId === eventId,
-    );
-  }
-
-  // Find one session belonging to a specific event
-  findOneSession(eventId: string, sessionId: string): Session {
-    this.findOne(eventId);
-
-    const session = sessions.find(
-      (item) =>
-        item.id === sessionId && item.eventId === eventId,
-    );
+    const session = await this.sessionRepository.findOne({
+      where: {
+        id: sessionId,
+        eventId,
+      },
+    });
 
     if (!session) {
       throw new NotFoundException(
@@ -270,103 +254,137 @@ findAll(
     return session;
   }
 
-    // Create a session for an existing event.
-  createSession(data: Omit<Session, 'id'>): Session {
-    this.findOne(data.eventId);
+  // Find all sessions belonging to an event.
+  async findSessions(eventId: string): Promise<Session[]> {
+    await this.findOne(eventId);
 
-    const newSession: Session = {
-      id: `ses-${Date.now()}`,
+    return this.sessionRepository.find({
+      where: { eventId },
+    });
+  }
+
+  // Find one session belonging to a specific event.
+  async findOneSession(
+    eventId: string,
+    sessionId: string,
+  ): Promise<Session> {
+    await this.findOne(eventId);
+
+    const session = await this.sessionRepository.findOne({
+      where: {
+        id: sessionId,
+        eventId,
+      },
+    });
+
+    if (!session) {
+      throw new NotFoundException(
+        `Session ${sessionId} not found for event ${eventId}`,
+      );
+    }
+
+    return session;
+  }
+
+  // Create a session for an existing event.
+  async createSession(
+    data: Omit<Session, 'id'>,
+  ): Promise<Session> {
+    await this.findOne(data.eventId);
+
+    const newSession = this.sessionRepository.create({
+      id: `ses-${randomUUID()}`,
       ...data,
-    };
+    });
 
-    sessions.push(newSession);
-
-    return newSession;
+    return this.sessionRepository.save(newSession);
   }
 
   // Update an existing session.
-  updateSession(
+  async updateSession(
     eventId: string,
     sessionId: string,
     data: Partial<Omit<Session, 'id' | 'eventId'>>,
-  ): Session {
-    const session = this.findOneSession(eventId, sessionId);
+  ): Promise<Session> {
+    const session = await this.findOneSession(eventId, sessionId);
 
     Object.assign(session, data);
 
-    return session;
+    return this.sessionRepository.save(session);
   }
 
   // Delete a session from an event.
-  removeSession(eventId: string, sessionId: string): Session {
-    const session = this.findOneSession(eventId, sessionId);
+  async removeSession(
+    eventId: string,
+    sessionId: string,
+  ): Promise<Session> {
+    const session = await this.findOneSession(eventId, sessionId);
 
-    const index = sessions.findIndex(
-      (item) => item.id === sessionId && item.eventId === eventId,
-    );
-
-    sessions.splice(index, 1);
+    await this.sessionRepository.remove(session);
 
     return session;
   }
 
-  // Create a new event
-  create(
+  // Create a new event.
+  async create(
     data: Omit<Event, 'id' | 'createdBy'>,
     userId: string,
-  ): Event {
-    const newEvent: Event = {
-      id: `evt-${Date.now()}`,
+  ): Promise<Event> {
+    const newEvent = this.eventRepository.create({
+      id: `evt-${randomUUID()}`,
       ...data,
       createdBy: userId,
-    };
+    });
 
-    events.push(newEvent);
-
-    return newEvent;
+    return this.eventRepository.save(newEvent);
   }
 
-    // Create an event imported by a trusted API integration.
-    createImported(
-      data: Omit<Event, 'id' | 'createdBy'>,
-    ): Event {
-      const newEvent: Event = {
-        id: `evt-${Date.now()}`,
-        ...data,
-      };
+  // Create an event imported by a trusted API integration.
+  async createImported(
+    data: Omit<Event, 'id' | 'createdBy'>,
+  ): Promise<Event> {
+    const newEvent = this.eventRepository.create({
+      id: `evt-${randomUUID()}`,
+      ...data,
+    });
 
-      events.push(newEvent);
+    return this.eventRepository.save(newEvent);
+  }
 
-      return newEvent;
-    }
-
-  update(
+  // Update an existing event.
+  async update(
     id: string,
     data: Partial<Omit<Event, 'id' | 'createdBy'>>,
-  ): Event {
-    const event = this.findOne(id);
+  ): Promise<Event> {
+    const event = await this.findOne(id);
 
     Object.assign(event, data);
+
+    return this.eventRepository.save(event);
+  }
+
+  // Delete an event.
+  async remove(id: string): Promise<Event> {
+    const event = await this.findOne(id);
+
+    // Delete all sessions belonging to this event.
+    await this.sessionRepository.delete({ eventId: id });
+
+    // Delete the event.
+    await this.eventRepository.remove(event);
 
     return event;
   }
 
-  remove(id: string): Event {
-    const index = events.findIndex((event) => event.id === id);
-
-    if (index === -1) {
-      throw new NotFoundException(`Event with ID ${id} not found`);
-    }
-
-    const [deletedEvent] = events.splice(index, 1);
-
-    return deletedEvent;
-  }
-
   // Verify that the authenticated user can manage the parent event.
-  private assertCanManageEvent(eventId: string, user: PolicyUser): Event {
-    const event = this.findOne(eventId);
+  private async assertCanManageEvent(
+    eventId: string,
+    user: PolicyUser,
+  ): Promise<EventEntity> {
+    const event = await this.findOne(eventId);
+
     this.eventOwnershipPolicy.assertCanManage(user, event);
+
     return event;
   }
 
@@ -376,7 +394,7 @@ async uploadPosterForUser(
     user: PolicyUser,
   ): Promise<Event> {
     // Check ownership before writing the file.
-    const event = this.assertCanManageEvent(id, user);
+    const event = await this.assertCanManageEvent(id, user);
 
     if (!file || !file.buffer) {
       throw new BadRequestException('Poster file is required');
@@ -420,6 +438,11 @@ async uploadPosterForUser(
     await writeFile(filePath, file.buffer);
 
     const previousPoster = event.posterFile;
+
+    await this.eventRepository.update(id, {
+      posterFile: filename,
+    });
+
     event.posterFile = filename;
 
     // Remove the replaced poster, if one exists.
@@ -433,48 +456,56 @@ async uploadPosterForUser(
   }
 
   // Authorized event update.
-  updateForUser(
+  async updateForUser(
     id: string,
     data: Partial<Omit<Event, 'id' | 'createdBy'>>,
     user: PolicyUser,
-  ): Event {
-    this.assertCanManageEvent(id, user);
+  ): Promise<Event> {
+    await this.assertCanManageEvent(id, user);
+
     return this.update(id, data);
   }
 
   // Authorized event deletion.
-  removeForUser(id: string, user: PolicyUser): Event {
-    this.assertCanManageEvent(id, user);
+  async removeForUser(
+    id: string,
+    user: PolicyUser,
+  ): Promise<Event> {
+    await this.assertCanManageEvent(id, user);
+
     return this.remove(id);
   }
 
   // Authorized session creation.
-  createSessionForUser(
+  async createSessionForUser(
     data: Omit<Session, 'id'>,
     user: PolicyUser,
-  ): Session {
-    this.assertCanManageEvent(data.eventId, user);
+  ): Promise<Session> {
+    await this.assertCanManageEvent(data.eventId, user);
+
     return this.createSession(data);
   }
 
   // Authorized session update.
-  updateSessionForUser(
+  async updateSessionForUser(
     eventId: string,
     sessionId: string,
     data: Partial<Omit<Session, 'id' | 'eventId'>>,
     user: PolicyUser,
-  ): Session {
-    this.assertCanManageEvent(eventId, user);
+  ): Promise<Session> {
+    await this.assertCanManageEvent(eventId, user);
+
     return this.updateSession(eventId, sessionId, data);
   }
 
   // Authorized session deletion.
-  removeSessionForUser(
+  async removeSessionForUser(
     eventId: string,
     sessionId: string,
     user: PolicyUser,
-  ): Session {
-    this.assertCanManageEvent(eventId, user);
+  ): Promise<Session> {
+    await this.assertCanManageEvent(eventId, user);
+
     return this.removeSession(eventId, sessionId);
   }
 

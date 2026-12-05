@@ -9,8 +9,8 @@ export interface Event {
   isPublished: boolean;
 
   // User ID of the event creator
-  createdBy?: string;
+  createdBy?: string | null;
 
   // Server-generated filename for the event poster
-  posterFile?: string;
+  posterFile?: string | null;
 }

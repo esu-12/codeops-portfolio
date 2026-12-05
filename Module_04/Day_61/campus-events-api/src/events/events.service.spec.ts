@@ -7,13 +7,128 @@ import { EventOwnershipPolicy } from '../policies/event-ownership.policy.js';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Express } from 'express';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { EventEntity } from './entities/event.entity.js';
+import { SessionEntity } from './entities/session.entity.js';
+import { jest } from '@jest/globals';
 
 describe('EventsService', () => {
   let service: EventsService;
 
+  let mockEvents: EventEntity[];
+  let mockSessions: SessionEntity[];
+
   beforeEach(async () => {
+    mockEvents = [
+      {
+        id: 'evt-101',
+        title: 'Technology Innovation Day',
+        description: 'Technology event',
+        location: 'Main Campus',
+        eventDate: '2026-12-20T09:00:00.000Z',
+        category: 'technology',
+        isPublished: true,
+        createdBy: 'organizer-1',
+        posterFile: null,
+      },
+      {
+        id: 'evt-104',
+        title: 'Environmental Awareness Workshop',
+        description: 'Draft event',
+        location: 'Main Campus',
+        eventDate: '2026-12-21T09:00:00.000Z',
+        category: 'environment',
+        isPublished: false,
+        createdBy: 'organizer-1',
+        posterFile: null,
+      },
+    ];
+
+    mockSessions = [];
+
+    const eventRepositoryMock = {
+      find: jest.fn().mockImplementation(async () => mockEvents),
+      findOne: jest.fn().mockImplementation(async (options: any) =>
+        mockEvents.find((event) => event.id === options.where.id) ?? null,
+      ),
+      create: jest.fn((data: any) => data),
+      save: jest.fn().mockImplementation(async (event: EventEntity) => {
+        const index = mockEvents.findIndex((item) => item.id === event.id);
+
+        if (index === -1) {
+          mockEvents.push(event);
+        } else {
+          mockEvents[index] = event;
+        }
+
+        return event;
+      }),
+      remove: jest.fn().mockImplementation(async (event: EventEntity) => {
+        mockEvents = mockEvents.filter((item) => item.id !== event.id);
+        return event;
+      }),
+      update: jest.fn().mockResolvedValue(undefined),
+      delete: jest.fn().mockImplementation(async (options: any) => {
+        mockEvents = mockEvents.filter((event) => event.id !== options.id);
+      }),
+    };
+
+    const sessionRepositoryMock = {
+      find: jest.fn().mockImplementation(async (options: any) => {
+        if (options?.where?.eventId) {
+          return mockSessions.filter(
+            (session) => session.eventId === options.where.eventId,
+          );
+        }
+
+        return mockSessions;
+      }),
+      findOne: jest.fn().mockImplementation(async (options: any) =>
+        mockSessions.find(
+          (session) =>
+            session.id === options.where.id &&
+            (!options.where.eventId ||
+              session.eventId === options.where.eventId),
+        ) ?? null,
+      ),
+      create: jest.fn((data: any) => data),
+      save: jest.fn().mockImplementation(async (session: SessionEntity) => {
+        const index = mockSessions.findIndex(
+          (item) => item.id === session.id,
+        );
+
+        if (index === -1) {
+          mockSessions.push(session);
+        } else {
+          mockSessions[index] = session;
+        }
+
+        return session;
+      }),
+      remove: jest.fn().mockImplementation(async (session: SessionEntity) => {
+        mockSessions = mockSessions.filter((item) => item.id !== session.id);
+        return session;
+      }),
+      delete: jest.fn().mockImplementation(async (options: any) => {
+        mockSessions = mockSessions.filter(
+          (session) => session.eventId !== options.eventId,
+        );
+      }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
-      providers: [EventsService, EventOwnershipPolicy],
+      providers: [
+        EventsService,
+        EventOwnershipPolicy,
+        {
+          provide: getRepositoryToken(EventEntity),
+          useValue: eventRepositoryMock,
+        },
+        {
+          provide: getRepositoryToken(SessionEntity),
+          useValue: sessionRepositoryMock,
+        },
+      ],
     }).compile();
 
     service = module.get<EventsService>(EventsService);
@@ -24,86 +139,86 @@ describe('EventsService', () => {
   });
 
   describe('event list visibility', () => {
-    it('should exclude unpublished events from the public event list', () => {
-      const result = service.findAll({});
+    it('should exclude unpublished events from the public event list', async () => {
+      const result = await service.findAll({});
 
       expect(result.items.some((event) => event.id === 'evt-104')).toBe(false);
     });
 
-    it('should include unpublished events in the admin event list', () => {
+    it('should include unpublished events in the admin event list', async () => {
       const admin = {
         id: 'admin-1',
         role: UserRole.ADMIN,
         mustChangePassword: false,
       };
 
-      const result = service.findAll({}, admin);
+      const result = await service.findAll({}, admin);
 
       expect(result.items.some((event) => event.id === 'evt-104')).toBe(true);
     });
 
-    it('should exclude unpublished events from the upcoming public list', () => {
-      const result = service.findUpcoming(null);
+    it('should exclude unpublished events from the upcoming public list', async () => {
+      const result = await service.findUpcoming(null);
 
       expect(result.some((event) => event.id === 'evt-104')).toBe(false);
     });
 
-    it('should include upcoming unpublished events in the admin list', () => {
+    it('should include upcoming unpublished events in the admin list', async () => {
       const admin = {
         id: 'admin-1',
         role: UserRole.ADMIN,
         mustChangePassword: false,
       };
 
-      const result = service.findUpcoming(admin);
+      const result = await service.findUpcoming(admin);
 
       expect(result.some((event) => event.id === 'evt-104')).toBe(true);
     });
   });
 
   describe('event visibility', () => {
-    it('should allow the public to view published events', () => {
-      const event = service.findVisibleOne('evt-101', null);
+    it('should allow the public to view published events', async () => {
+      const event = await service.findVisibleOne('evt-101', null);
       expect(event.isPublished).toBe(true);
     });
 
-    it('should hide unpublished events from the public', () => {
-      expect(() => service.findVisibleOne('evt-104', null)).toThrow(
-        NotFoundException,
-      );
+    it('should hide unpublished events from the public', async () => {
+      await expect(
+        service.findVisibleOne('evt-104', null),
+      ).rejects.toThrow(NotFoundException);
     });
 
-    it('should hide unpublished events from students', () => {
+    it('should hide unpublished events from students', async () => {
       const student = {
         id: 'student-1',
         role: UserRole.STUDENT,
         mustChangePassword: false,
       };
 
-      expect(() => service.findVisibleOne('evt-104', student)).toThrow(
-        NotFoundException,
-      );
+      await expect(
+        service.findVisibleOne('evt-104', student),
+      ).rejects.toThrow(NotFoundException);
     });
 
-    it('should allow admins to view unpublished events', () => {
+    it('should allow admins to view unpublished events', async () => {
       const admin = {
         id: 'admin-1',
         role: UserRole.ADMIN,
         mustChangePassword: false,
       };
 
-      const event = service.findVisibleOne('evt-104', admin);
+      const event = await service.findVisibleOne('evt-104', admin);
       expect(event.isPublished).toBe(false);
     });
 
-    it('should allow organizers to view their own unpublished events', () => {
+    it('should allow organizers to view their own unpublished events', async () => {
       const organizer = {
         id: 'organizer-1',
         role: UserRole.ORGANIZER,
         mustChangePassword: false,
       };
 
-      const draft = service.create(
+      const draft = await service.create(
         {
           title: 'Organizer Test Draft',
           description: 'Testing organizer event visibility.',
@@ -115,13 +230,13 @@ describe('EventsService', () => {
         organizer.id,
       );
 
-      const visibleEvent = service.findVisibleOne(draft.id, organizer);
+      const visibleEvent = await service.findVisibleOne(draft.id, organizer);
 
       expect(visibleEvent.createdBy).toBe(organizer.id);
       expect(visibleEvent.isPublished).toBe(false);
     });
 
-    it('should hide another organizer’s unpublished events', () => {
+    it('should hide another organizer’s unpublished events', async () => {
       const owner = {
         id: 'organizer-owner',
         role: UserRole.ORGANIZER,
@@ -134,7 +249,7 @@ describe('EventsService', () => {
         mustChangePassword: false,
       };
 
-      const draft = service.create(
+      const draft = await service.create(
         {
           title: 'Private Organizer Draft',
           description: 'Testing event ownership visibility.',
@@ -146,19 +261,19 @@ describe('EventsService', () => {
         owner.id,
       );
 
-      expect(() =>
+      await expect(
         service.findVisibleOne(draft.id, anotherOrganizer),
-      ).toThrow(NotFoundException);
+      ).rejects.toThrow(NotFoundException);
     });
 
-    it('should hide an organizer’s own draft while they must change their password', () => {
+    it('should hide an organizer’s own draft while they must change their password', async () => {
       const organizer = {
         id: 'organizer-temporary',
         role: UserRole.ORGANIZER,
         mustChangePassword: false,
       };
 
-      const draft = service.create(
+      const draft = await service.create(
         {
           title: 'Temporary Password Test Draft',
           description: 'Testing temporary password restrictions.',
@@ -170,111 +285,112 @@ describe('EventsService', () => {
         organizer.id,
       );
 
-      expect(() =>
+      await expect(
         service.findVisibleOne(draft.id, {
           ...organizer,
           mustChangePassword: true,
         }),
-      ).toThrow(NotFoundException);
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
     describe('session management', () => {
-    let eventId: string;
-    let sessionId: string;
+      let eventId: string;
+      let sessionId: string;
 
-    beforeEach(() => {
-      const event = service.create(
-        {
-          title: 'Session Test Event',
-          description: 'Testing session management.',
-          location: 'Main Campus',
-          eventDate: '2026-12-25T09:00:00.000Z',
-          category: 'technology',
-          isPublished: true,
-        },
-        'organizer-session-test',
-      );
+      beforeEach(async () => {
+        const event = await service.create(
+          {
+            title: 'Session Test Event',
+            description: 'Testing session management.',
+            location: 'Main Campus',
+            eventDate: '2026-12-25T09:00:00.000Z',
+            category: 'technology',
+            isPublished: true,
+          },
+          'organizer-session-test',
+        );
 
-      eventId = event.id;
+        eventId = event.id;
 
-      const session = service.createSession({
-        eventId,
-        title: 'Opening Session',
-        startsAt: '2026-12-25T09:00:00.000Z',
-        endsAt: '2026-12-25T10:00:00.000Z',
-        room: 'Room 101',
-      });
-
-      sessionId = session.id;
-    });
-
-    it('should create a session for an existing event', () => {
-      const result = service.createSession({
-        eventId,
-        title: 'Workshop',
-        startsAt: '2026-12-25T10:00:00.000Z',
-        endsAt: '2026-12-25T11:00:00.000Z',
-        room: 'Room 102',
-      });
-
-      expect(result.id).toBeDefined();
-      expect(result.eventId).toBe(eventId);
-      expect(result.title).toBe('Workshop');
-    });
-
-    it('should reject creating a session for a nonexistent event', () => {
-      expect(() =>
-        service.createSession({
-          eventId: 'missing-event',
-          title: 'Invalid Session',
+        const session = await service.createSession({
+          eventId,
+          title: 'Opening Session',
           startsAt: '2026-12-25T09:00:00.000Z',
           endsAt: '2026-12-25T10:00:00.000Z',
           room: 'Room 101',
-        }),
-      ).toThrow(NotFoundException);
-    });
+        });
 
-    it('should update an existing session', () => {
-      const result = service.updateSession(eventId, sessionId, {
-        title: 'Updated Opening Session',
-        room: 'Room 201',
+        sessionId = session.id;
       });
 
-      expect(result.title).toBe('Updated Opening Session');
-      expect(result.room).toBe('Room 201');
-      expect(result.eventId).toBe(eventId);
-    });
+      it('should create a session for an existing event', async () => {
+        const result = await service.createSession({
+          eventId,
+          title: 'Workshop',
+          startsAt: '2026-12-25T10:00:00.000Z',
+          endsAt: '2026-12-25T11:00:00.000Z',
+          room: 'Room 102',
+        });
 
-    it('should reject updating a nonexistent session', () => {
-      expect(() =>
-        service.updateSession(eventId, 'missing-session', {
-          title: 'Updated Session',
-        }),
-      ).toThrow(NotFoundException);
-    });
+        expect(result.id).toBeDefined();
+        expect(result.eventId).toBe(eventId);
+        expect(result.title).toBe('Workshop');
+      });
 
-    it('should delete an existing session', () => {
-      const result = service.removeSession(eventId, sessionId);
+      it('should reject creating a session for a nonexistent event', async () => {
+        await expect(
+          service.createSession({
+            eventId: 'missing-event',
+            title: 'Invalid Session',
+            startsAt: '2026-12-25T09:00:00.000Z',
+            endsAt: '2026-12-25T10:00:00.000Z',
+            room: 'Room 101',
+          }),
+        ).rejects.toThrow(NotFoundException);
+      });
 
-      expect(result.id).toBe(sessionId);
-      expect(() =>
-        service.findOneSession(eventId, sessionId),
-      ).toThrow(NotFoundException);
-    });
+      it('should update an existing session', async () => {
+        const result = await service.updateSession(eventId, sessionId, {
+          title: 'Updated Opening Session',
+          room: 'Room 201',
+        });
 
-    it('should reject deleting a nonexistent session', () => {
-      expect(() =>
-        service.removeSession(eventId, 'missing-session'),
-      ).toThrow(NotFoundException);
+        expect(result.title).toBe('Updated Opening Session');
+        expect(result.room).toBe('Room 201');
+        expect(result.eventId).toBe(eventId);
+      });
+
+      it('should reject updating a nonexistent session', async () => {
+        await expect(
+          service.updateSession(eventId, 'missing-session', {
+            title: 'Updated Session',
+          }),
+        ).rejects.toThrow(NotFoundException);
+      });
+
+      it('should delete an existing session', async () => {
+        const result = await service.removeSession(eventId, sessionId);
+
+        expect(result.id).toBe(sessionId);
+
+        await expect(
+          service.findOneSession(eventId, sessionId),
+        ).rejects.toThrow(NotFoundException);
+      });
+
+      it('should reject deleting a nonexistent session', async () => {
+        await expect(
+          service.removeSession(eventId, 'missing-session'),
+        ).rejects.toThrow(NotFoundException);
+      });
     });
-  });
 
   describe('service-level ownership authorization', () => {
     let ownedEventId: string;
 
-    beforeEach(() => {
-      const event = service.create(
+    beforeEach(async () => {
+      const event = await service.create(
         {
           title: 'Ownership Authorization Test',
           description: 'Testing service-level ownership checks.',
@@ -289,28 +405,28 @@ describe('EventsService', () => {
       ownedEventId = event.id;
     });
 
-    it('should return 404 when another organizer updates an event', () => {
-      expect(() =>
+    it('should return 404 when another organizer updates an event', async () => {
+      await expect(
         service.updateForUser(
           ownedEventId,
           { title: 'Unauthorized Update' },
           { id: 'other-organizer-id', role: UserRole.ORGANIZER },
         ),
-      ).toThrow(NotFoundException);
+      ).rejects.toThrow(NotFoundException);
     });
 
-    it('should return 403 when a student attempts to update an event', () => {
-      expect(() =>
+    it('should return 403 when a student attempts to update an event', async () => {
+      await expect(
         service.updateForUser(
           ownedEventId,
           { title: 'Student Update' },
           { id: 'student-id', role: UserRole.STUDENT },
         ),
-      ).toThrow(ForbiddenException);
+      ).rejects.toThrow(ForbiddenException);
     });
 
-    it('should return 404 when another organizer creates a session for the event', () => {
-      expect(() =>
+    it('should return 404 when another organizer creates a session for the event', async () => {
+      await expect(
         service.createSessionForUser(
           {
             eventId: ownedEventId,
@@ -321,7 +437,7 @@ describe('EventsService', () => {
           },
           { id: 'other-organizer-id', role: UserRole.ORGANIZER },
         ),
-      ).toThrow(NotFoundException);
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -333,7 +449,7 @@ describe('EventsService', () => {
         mustChangePassword: false,
       };
 
-      const event = service.create(
+      const event = await service.create(
         {
           title: 'Poster Upload Test',
           description: 'Test event',
